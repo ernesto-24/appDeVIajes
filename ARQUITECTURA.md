@@ -36,7 +36,8 @@ La app sigue el patrón **MVVM** con una única fuente de datos, `ViajeRepositor
  └───────────────────────┘  (collectAsState)          └──────────┬───────────┘
                                                                  │ suspend fun
                                                                  ▼
-                                                    ┌──────────────────────────┐
+                                                    
+                                                         ┌──────────────────────────┐
                                                     │     ViajeRepository      │
                                                     │  combina APIs + caché    │
                                                     │  DTO ──toDomain()──▶ model│
