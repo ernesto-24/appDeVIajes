@@ -11,6 +11,8 @@ import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import com.example.appdeviajes.ViajaloVosApp
 import com.example.appdeviajes.ui.ViajaloVosViewModelFactory
+import com.example.appdeviajes.ui.borradores.BorradoresScreen
+import com.example.appdeviajes.ui.borradores.BorradoresViewModel
 import com.example.appdeviajes.ui.destinos.DestinosScreen
 import com.example.appdeviajes.ui.destinos.DestinosViewModel
 import com.example.appdeviajes.ui.inicio.InicioScreen
@@ -21,6 +23,7 @@ import com.example.appdeviajes.ui.resumen.ResumenViajeViewModel
 object Rutas {
     const val INICIO = "inicio"
     const val DESTINOS = "destinos"
+    const val BORRADORES = "borradores"
     const val ARG_CODIGO_PAIS = "codigoPais"
     const val RESUMEN = "resumen/{$ARG_CODIGO_PAIS}"
 
@@ -38,7 +41,8 @@ fun AppNavegacion() {
             val viewModel: InicioViewModel = viewModel(factory = factory)
             InicioScreen(
                 viewModel = viewModel,
-                onElegirDestino = { navController.navigate(Rutas.DESTINOS) { launchSingleTop = true } }
+                onElegirDestino = { navController.navigate(Rutas.DESTINOS) { launchSingleTop = true } },
+                onVerBorradores = { navController.navigate(Rutas.BORRADORES) { launchSingleTop = true } }
             )
         }
         composable(Rutas.DESTINOS) {
@@ -46,6 +50,14 @@ fun AppNavegacion() {
             DestinosScreen(
                 viewModel = viewModel,
                 onDestinoElegido = { codigo -> navController.navigate(Rutas.resumen(codigo)) { launchSingleTop = true } },
+                onVolver = { navController.navigateUp() }
+            )
+        }
+        composable(Rutas.BORRADORES) {
+            val viewModel: BorradoresViewModel = viewModel(factory = factory)
+            BorradoresScreen(
+                viewModel = viewModel,
+                onBorradorElegido = { codigo -> navController.navigate(Rutas.resumen(codigo)) { launchSingleTop = true } },
                 onVolver = { navController.navigateUp() }
             )
         }

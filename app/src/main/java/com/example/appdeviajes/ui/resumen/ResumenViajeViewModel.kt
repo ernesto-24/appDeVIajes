@@ -3,10 +3,14 @@ package com.example.appdeviajes.ui.resumen
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.appdeviajes.data.model.BorradorViaje
 import com.example.appdeviajes.data.model.CalendarioFeriados
 import com.example.appdeviajes.data.model.ConversionPresupuesto
 import com.example.appdeviajes.data.model.DetalleDestino
+import com.example.appdeviajes.data.model.Feriado
+import com.example.appdeviajes.data.model.FinDeSemanaLargo
 import com.example.appdeviajes.data.model.Moneda
+import com.example.appdeviajes.data.model.TipoFechaViaje
 import com.example.appdeviajes.data.repository.ViajeRepository
 import com.example.appdeviajes.ui.comun.mensajeParaUsuario
 import com.example.appdeviajes.ui.navegacion.Rutas
@@ -17,6 +21,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import java.time.LocalDate
 import java.time.Year
 
 sealed class EstadoDestino {
@@ -39,6 +44,28 @@ sealed class EstadoFeriados {
     data class Error(val mensaje: String) : EstadoFeriados()
 }
 
+// La fecha que el usuario tocó: un feriado (inicio = fin) o un fin de semana largo.
+data class FechaViajeElegida(
+    val tipo: TipoFechaViaje,
+    val inicio: LocalDate,
+    val fin: LocalDate,
+    val descripcion: String
+)
+
+fun Feriado.aFechaElegida(): FechaViajeElegida = FechaViajeElegida(
+    tipo = TipoFechaViaje.FERIADO,
+    inicio = fecha,
+    fin = fecha,
+    descripcion = nombreLocal
+)
+
+fun FinDeSemanaLargo.aFechaElegida(): FechaViajeElegida = FechaViajeElegida(
+    tipo = TipoFechaViaje.FIN_DE_SEMANA_LARGO,
+    inicio = fechaInicio,
+    fin = fechaFin,
+    descripcion = "Fin de semana largo de $cantidadDias días"
+)
+
 data class ResumenViajeUiState(
     val codigoPais: String,
     val destino: EstadoDestino = EstadoDestino.Cargando,
@@ -46,7 +73,11 @@ data class ResumenViajeUiState(
     val monto: String = "",
     val conversion: EstadoConversion = EstadoConversion.Inactiva,
     val anio: Int = Year.now().value,
-    val feriados: EstadoFeriados = EstadoFeriados.Cargando
+    val feriados: EstadoFeriados = EstadoFeriados.Cargando,
+    val fechaElegida: FechaViajeElegida? = null,
+    val guardandoBorrador: Boolean = false,
+    // Mensaje corto para el Snackbar; la pantalla llama a mensajeMostrado() cuando ya lo mostró.
+    val mensaje: String? = null
 ) {
     val puedeRetrocederAnio: Boolean get() = anio > ANIO_ACTUAL - RANGO_ANIOS
     val puedeAvanzarAnio: Boolean get() = anio < ANIO_ACTUAL + RANGO_ANIOS
@@ -70,6 +101,9 @@ class ResumenViajeViewModel(
     private var trabajoDestino: Job? = null
     private var trabajoConversion: Job? = null
     private var trabajoFeriados: Job? = null
+
+    // Id del borrador guardado desde esta pantalla: guardar otra vez lo actualiza en vez de duplicarlo.
+    private var borradorId: Long = 0
 
     init {
         cargarDestino()
@@ -148,6 +182,69 @@ class ResumenViajeViewModel(
             }
             _uiState.update { it.copy(feriados = estado) }
         }
+    }
+
+    fun alternarFeriado(feriado: Feriado) = alternarFecha(feriado.aFechaElegida())
+
+    fun alternarFinDeSemanaLargo(fin: FinDeSemanaLargo) = alternarFecha(fin.aFechaElegida())
+
+    // Tocar la fecha ya elegida la deselecciona.
+    private fun alternarFecha(fecha: FechaViajeElegida) {
+        _uiState.update { it.copy(fechaElegida = if (it.fechaElegida == fecha) null else fecha) }
+    }
+
+    fun guardarBorrador() {
+        val estado = _uiState.value
+        if (estado.guardandoBorrador) return
+        val detalle = (estado.destino as? EstadoDestino.Exito)?.detalle
+            ?: return avisar("Espera a que carguen los datos del destino.")
+        val conversion = (estado.conversion as? EstadoConversion.Exito)?.conversion
+        val presupuesto = estado.monto.replace(',', '.').toDoubleOrNull()?.takeIf { it > 0.0 }
+            ?: return avisar("Escribe un presupuesto válido para guardar el borrador.")
+        val monedaOrigen = conversion?.monedaOrigen ?: estado.monedaOrigen
+            ?: return avisar("Todavía no sabemos tu moneda de origen.")
+        val monedaDestino = conversion?.monedaDestino ?: detalle.pais.monedas.firstOrNull()
+            ?: return avisar("El destino no tiene moneda registrada.")
+
+        val fecha = estado.fechaElegida
+        val borrador = BorradorViaje(
+            id = borradorId,
+            codigoPaisDestino = codigoPais,
+            nombrePaisDestino = detalle.nombre,
+            presupuesto = presupuesto,
+            monedaOrigen = monedaOrigen.codigo,
+            monedaDestino = monedaDestino.codigo,
+            montoDestino = conversion?.montoDestino,
+            tipoFecha = fecha?.tipo,
+            fechaInicio = fecha?.inicio,
+            fechaFin = fecha?.fin,
+            descripcionFecha = fecha?.descripcion
+        )
+        _uiState.update { it.copy(guardandoBorrador = true) }
+        viewModelScope.launch {
+            val mensaje = try {
+                borradorId = try {
+                    repositorio.guardarBorrador(borrador)
+                } catch (e: NoSuchElementException) {
+                    // El borrador se eliminó mientras tanto: se crea uno nuevo.
+                    repositorio.guardarBorrador(borrador.copy(id = 0))
+                }
+                "Borrador guardado"
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                "No pudimos guardar el borrador. ${e.mensajeParaUsuario()}"
+            }
+            _uiState.update { it.copy(guardandoBorrador = false, mensaje = mensaje) }
+        }
+    }
+
+    private fun avisar(mensaje: String) {
+        _uiState.update { it.copy(mensaje = mensaje) }
+    }
+
+    fun mensajeMostrado() {
+        _uiState.update { it.copy(mensaje = null) }
     }
 
     private fun cambiarAnio(anio: Int) {

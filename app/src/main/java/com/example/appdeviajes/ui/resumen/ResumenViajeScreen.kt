@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Button
@@ -21,18 +22,24 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.ListItem
+import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
@@ -57,8 +64,18 @@ import java.time.ZoneId
 fun ResumenViajeScreen(viewModel: ResumenViajeViewModel, onVolver: () -> Unit) {
     val uiState by viewModel.uiState.collectAsState()
     val nombreDestino = (uiState.destino as? EstadoDestino.Exito)?.detalle?.nombre
+    val snackbarHostState = remember { SnackbarHostState() }
+
+    // Muestra el mensaje corto (confirmación o aviso) y lo limpia del estado.
+    LaunchedEffect(uiState.mensaje) {
+        uiState.mensaje?.let {
+            snackbarHostState.showSnackbar(it)
+            viewModel.mensajeMostrado()
+        }
+    }
 
     Scaffold(
+        snackbarHost = { SnackbarHost(snackbarHostState) },
         topBar = {
             TopAppBar(
                 title = { Text(nombreDestino ?: "Resumen del viaje") },
@@ -85,6 +102,13 @@ fun ResumenViajeScreen(viewModel: ResumenViajeViewModel, onVolver: () -> Unit) {
                     onConvertir = viewModel::convertir
                 )
             }
+            item(key = "guardar_borrador") {
+                SeccionBorrador(
+                    fechaElegida = uiState.fechaElegida,
+                    guardando = uiState.guardandoBorrador,
+                    onGuardar = viewModel::guardarBorrador
+                )
+            }
             item(key = "selector_anio") {
                 SelectorAnio(
                     anio = uiState.anio,
@@ -98,7 +122,10 @@ fun ResumenViajeScreen(viewModel: ResumenViajeViewModel, onVolver: () -> Unit) {
                 estado = uiState.feriados,
                 anio = uiState.anio,
                 nombreDestino = nombreDestino ?: uiState.codigoPais,
-                onReintentar = viewModel::cargarFeriados
+                fechaElegida = uiState.fechaElegida,
+                onReintentar = viewModel::cargarFeriados,
+                onFeriadoTocado = viewModel::alternarFeriado,
+                onFinDeSemanaLargoTocado = viewModel::alternarFinDeSemanaLargo
             )
         }
     }
@@ -226,6 +253,37 @@ private fun ResultadoConversion(conversion: ConversionPresupuesto) {
 }
 
 @Composable
+private fun SeccionBorrador(
+    fechaElegida: FechaViajeElegida?,
+    guardando: Boolean,
+    onGuardar: () -> Unit
+) {
+    Card(modifier = Modifier.fillMaxWidth()) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Text(text = "Borrador del viaje", style = MaterialTheme.typography.titleMedium)
+            Text(
+                text = if (fechaElegida != null) {
+                    "Fecha elegida: ${textoFechaElegida(fechaElegida)}"
+                } else {
+                    "Toca un feriado o un fin de semana largo para elegir la fecha."
+                },
+                style = MaterialTheme.typography.bodyMedium
+            )
+            Button(
+                onClick = onGuardar,
+                enabled = !guardando,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text("Guardar borrador")
+            }
+        }
+    }
+}
+
+@Composable
 private fun SelectorAnio(
     anio: Int,
     puedeRetroceder: Boolean,
@@ -251,7 +309,10 @@ private fun LazyListScope.seccionFeriados(
     estado: EstadoFeriados,
     anio: Int,
     nombreDestino: String,
-    onReintentar: () -> Unit
+    fechaElegida: FechaViajeElegida?,
+    onReintentar: () -> Unit,
+    onFeriadoTocado: (Feriado) -> Unit,
+    onFinDeSemanaLargoTocado: (FinDeSemanaLargo) -> Unit
 ) {
     when (estado) {
         EstadoFeriados.Cargando -> item(key = "feriados_cargando") {
@@ -284,14 +345,22 @@ private fun LazyListScope.seccionFeriados(
                 }
             } else {
                 itemsIndexed(calendario.finesDeSemanaLargos, key = { i, _ -> "fin_$i" }) { _, fin ->
-                    FilaFinDeSemanaLargo(fin)
+                    FilaFinDeSemanaLargo(
+                        fin = fin,
+                        seleccionado = fechaElegida == fin.aFechaElegida(),
+                        onClick = { onFinDeSemanaLargoTocado(fin) }
+                    )
                 }
             }
             item(key = "titulo_feriados") {
                 Subtitulo("Feriados (${calendario.feriados.size})")
             }
             itemsIndexed(calendario.feriados, key = { i, _ -> "feriado_$i" }) { _, feriado ->
-                FilaFeriado(feriado)
+                FilaFeriado(
+                    feriado = feriado,
+                    seleccionado = fechaElegida == feriado.aFechaElegida(),
+                    onClick = { onFeriadoTocado(feriado) }
+                )
             }
         }
     }
@@ -306,7 +375,7 @@ private fun Subtitulo(texto: String) {
 }
 
 @Composable
-private fun FilaFinDeSemanaLargo(fin: FinDeSemanaLargo) {
+private fun FilaFinDeSemanaLargo(fin: FinDeSemanaLargo, seleccionado: Boolean, onClick: () -> Unit) {
     ListItem(
         headlineContent = { Text(formatearRango(fin.fechaInicio, fin.fechaFin)) },
         supportingContent = {
@@ -318,12 +387,15 @@ private fun FilaFinDeSemanaLargo(fin: FinDeSemanaLargo) {
                     "${fin.cantidadDias} días"
                 }
             )
-        }
+        },
+        trailingContent = marcaSeleccion(seleccionado),
+        colors = coloresFila(seleccionado),
+        modifier = Modifier.selectable(selected = seleccionado, onClick = onClick, role = Role.Checkbox)
     )
 }
 
 @Composable
-private fun FilaFeriado(feriado: Feriado) {
+private fun FilaFeriado(feriado: Feriado, seleccionado: Boolean, onClick: () -> Unit) {
     ListItem(
         headlineContent = { Text(feriado.nombreLocal) },
         overlineContent = { Text(formatearFecha(feriado.fecha)) },
@@ -334,9 +406,36 @@ private fun FilaFeriado(feriado: Feriado) {
                     append(if (feriado.esNacional) "Nacional" else "Regional")
                 }
             )
-        }
+        },
+        trailingContent = marcaSeleccion(seleccionado),
+        colors = coloresFila(seleccionado),
+        modifier = Modifier.selectable(selected = seleccionado, onClick = onClick, role = Role.Checkbox)
     )
 }
+
+// Marca "✓" a la derecha de la fila elegida; null deja la fila sin contenido final.
+private fun marcaSeleccion(seleccionado: Boolean): (@Composable () -> Unit)? =
+    if (seleccionado) {
+        { Text("✓", style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.primary) }
+    } else {
+        null
+    }
+
+@Composable
+private fun coloresFila(seleccionado: Boolean) = ListItemDefaults.colors(
+    containerColor = if (seleccionado) {
+        MaterialTheme.colorScheme.primaryContainer
+    } else {
+        MaterialTheme.colorScheme.surface
+    }
+)
+
+private fun textoFechaElegida(fecha: FechaViajeElegida): String =
+    if (fecha.inicio == fecha.fin) {
+        "${fecha.descripcion} · ${formatearFecha(fecha.inicio)}"
+    } else {
+        "${fecha.descripcion} · ${formatearRango(fecha.inicio, fecha.fin)}"
+    }
 
 private fun textoMoneda(moneda: Moneda): String = buildString {
     append(moneda.nombre ?: moneda.codigo)

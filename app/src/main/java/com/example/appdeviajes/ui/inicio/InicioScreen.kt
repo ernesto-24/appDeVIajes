@@ -12,6 +12,7 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CenterAlignedTopAppBar
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -25,7 +26,7 @@ import com.example.appdeviajes.ui.comun.MensajeError
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun InicioScreen(viewModel: InicioViewModel, onElegirDestino: () -> Unit) {
+fun InicioScreen(viewModel: InicioViewModel, onElegirDestino: () -> Unit, onVerBorradores: () -> Unit) {
     val uiState by viewModel.uiState.collectAsState()
 
     Scaffold(
@@ -52,6 +53,9 @@ fun InicioScreen(viewModel: InicioViewModel, onElegirDestino: () -> Unit) {
 
             Button(onClick = onElegirDestino, modifier = Modifier.fillMaxWidth()) {
                 Text("Elegir destino")
+            }
+            OutlinedButton(onClick = onVerBorradores, modifier = Modifier.fillMaxWidth()) {
+                Text("Mis borradores")
             }
         }
     }
