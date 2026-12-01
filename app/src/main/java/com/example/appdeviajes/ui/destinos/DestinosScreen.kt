@@ -56,6 +56,11 @@ fun DestinosScreen(
                 label = { Text("Buscar país") },
                 placeholder = { Text("Ej.: Perú, Japón, España") },
                 singleLine = true,
+                trailingIcon = {
+                    if (uiState.consulta.isNotEmpty()) {
+                        IconButton(onClick = viewModel::limpiarBusqueda) { Text("✕") }
+                    }
+                },
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)
             )
@@ -64,13 +69,31 @@ fun DestinosScreen(
             when {
                 uiState.cargando -> IndicadorCargando("Cargando países…")
                 error != null -> MensajeError(mensaje = error, onReintentar = viewModel::cargarDestinos)
-                uiState.destinos.isEmpty() -> Text(
+                uiState.consulta.isBlank() && uiState.recientes.isEmpty() -> Text(
+                    text = "Escribe el nombre de un país para buscarlo. Los destinos que elijas aparecerán aquí.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    modifier = Modifier.padding(16.dp)
+                )
+                uiState.consulta.isBlank() -> LazyColumn(modifier = Modifier.fillMaxSize()) {
+                    item {
+                        Text(
+                            text = "Buscados recientemente",
+                            style = MaterialTheme.typography.titleSmall,
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
+                        )
+                    }
+                    items(uiState.recientes, key = { it.codigoPais }) { destino ->
+                        FilaDestino(destino = destino, onClick = { onDestinoElegido(destino.codigoPais) })
+                        HorizontalDivider()
+                    }
+                }
+                uiState.sugerencias.isEmpty() -> Text(
                     text = "No se encontraron países para “${uiState.consulta}”.",
                     style = MaterialTheme.typography.bodyMedium,
                     modifier = Modifier.padding(16.dp)
                 )
                 else -> LazyColumn(modifier = Modifier.fillMaxSize()) {
-                    items(uiState.destinos, key = { it.codigoPais }) { destino ->
+                    items(uiState.sugerencias, key = { it.codigoPais }) { destino ->
                         FilaDestino(destino = destino, onClick = { onDestinoElegido(destino.codigoPais) })
                         HorizontalDivider()
                     }
