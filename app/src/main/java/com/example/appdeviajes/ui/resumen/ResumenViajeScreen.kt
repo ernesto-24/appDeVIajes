@@ -50,6 +50,7 @@ import com.example.appdeviajes.ui.comun.formatearFecha
 import com.example.appdeviajes.ui.comun.formatearMonto
 import com.example.appdeviajes.ui.comun.formatearRango
 import com.example.appdeviajes.ui.comun.formatearTasa
+import java.time.ZoneId
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -209,6 +210,18 @@ private fun ResultadoConversion(conversion: ConversionPresupuesto) {
             text = "Tasa: 1 ${conversion.monedaOrigen.codigo} = ${formatearTasa(conversion.tasa)} ${conversion.monedaDestino.codigo}",
             style = MaterialTheme.typography.bodySmall
         )
+        if (conversion.tasaDesactualizada) {
+            val fecha = conversion.fechaTasa?.atZone(ZoneId.systemDefault())?.toLocalDate()?.let(::formatearFecha)
+            Text(
+                text = if (fecha != null) {
+                    "Tipo de cambio guardado del $fecha, sin conexión. Puede no estar al día."
+                } else {
+                    "Tipo de cambio guardado, sin conexión. Puede no estar al día."
+                },
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.error
+            )
+        }
     }
 }
 

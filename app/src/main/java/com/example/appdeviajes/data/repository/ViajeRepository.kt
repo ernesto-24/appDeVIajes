@@ -1,6 +1,10 @@
 package com.example.appdeviajes.data.repository
 
 import com.example.appdeviajes.BuildConfig
+import com.example.appdeviajes.data.local.CalendarioFeriadosDao
+import com.example.appdeviajes.data.local.OrigenDao
+import com.example.appdeviajes.data.local.PaisDao
+import com.example.appdeviajes.data.local.TasaCambioDao
 import com.example.appdeviajes.data.model.CalendarioFeriados
 import com.example.appdeviajes.data.model.ConversionPresupuesto
 import com.example.appdeviajes.data.model.Destino
@@ -10,27 +14,28 @@ import com.example.appdeviajes.data.model.FinDeSemanaLargo
 import com.example.appdeviajes.data.model.Moneda
 import com.example.appdeviajes.data.model.OrigenViaje
 import com.example.appdeviajes.data.model.Pais
-import com.example.appdeviajes.data.model.Personaje
 import com.example.appdeviajes.data.model.TasaDeCambio
 import com.example.appdeviajes.data.model.UbicacionUsuario
 import com.example.appdeviajes.data.model.toDomain
+import com.example.appdeviajes.data.model.toEntity
 import com.example.appdeviajes.data.remote.RetrofitClient
 import com.example.appdeviajes.data.remote.exchangerate.ExchangeRateApiService
 import com.example.appdeviajes.data.remote.ipgeolocation.IpGeolocationApiService
 import com.example.appdeviajes.data.remote.publicholiday.PublicHolidayApiService
 import com.example.appdeviajes.data.remote.restcountries.RestCountriesApiService
-import com.example.appdeviajes.data.remote.rickandmorty.RickAndMortyApiService
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import retrofit2.HttpException
+import java.io.IOException
 import java.text.Collator
 import java.time.Instant
 import java.util.Locale
-import java.util.concurrent.ConcurrentHashMap
 
 class ViajeRepository(
     private val publicHolidayApi: PublicHolidayApiService =
@@ -41,8 +46,10 @@ class ViajeRepository(
         RetrofitClient.createService(ExchangeRateApiService.BASE_URL),
     private val ipGeolocationApi: IpGeolocationApiService =
         RetrofitClient.createService(IpGeolocationApiService.BASE_URL),
-    private val rickAndMortyApi: RickAndMortyApiService =
-        RetrofitClient.createService(RickAndMortyApiService.BASE_URL),
+    private val paisDao: PaisDao,
+    private val tasaCambioDao: TasaCambioDao,
+    private val calendarioFeriadosDao: CalendarioFeriadosDao,
+    private val origenDao: OrigenDao,
     private val restCountriesApiKey: String = BuildConfig.RESTCOUNTRIES_API_KEY
 ) {
 
@@ -57,7 +64,16 @@ class ViajeRepository(
     suspend fun obtenerFinesDeSemanaLargos(codigoPais: String, anio: Int): List<FinDeSemanaLargo> =
         publicHolidayApi.getLongWeekends(anio, codigoPais.uppercase()).map { it.toDomain() }
 
-    suspend fun obtenerCalendarioFeriados(codigoPais: String, anio: Int): CalendarioFeriados? =
+    // Los feriados de un año no cambian: si ya están en Room, no se vuelven a pedir.
+    suspend fun obtenerCalendarioFeriados(codigoPais: String, anio: Int): CalendarioFeriados? {
+        val codigo = codigoPais.uppercase()
+        calendarioFeriadosDao.obtener(codigo, anio)?.let { return it.toDomain() }
+        val calendario = descargarCalendarioFeriados(codigo, anio) ?: return null
+        calendarioFeriadosDao.guardar(calendario.toEntity())
+        return calendario
+    }
+
+    private suspend fun descargarCalendarioFeriados(codigoPais: String, anio: Int): CalendarioFeriados? =
         coroutineScope {
             val feriados = async { nullSiNoHayDatos { obtenerFeriados(codigoPais, anio) } }
             val finesLargos = async { nullSiNoHayDatos { obtenerFinesDeSemanaLargos(codigoPais, anio) } }
@@ -75,14 +91,15 @@ class ViajeRepository(
             }
         }
 
+    // Los datos de un país casi no cambian, así que no vencen. Guardarlo no lo marca como buscado.
     suspend fun obtenerPais(codigoPais: String): Pais {
         val codigo = codigoPais.uppercase()
-        paisesEnCache[codigo]?.let { return it }
+        paisDao.obtenerPorCodigo(codigo)?.let { return it.toDomain() }
         check(restCountriesApiKey.isNotBlank()) { "Falta RESTCOUNTRIES_API_KEY en local.properties" }
         val pais = restCountriesApi.getCountryByCode(codigo, "Bearer $restCountriesApiKey")
             .data?.objects?.firstOrNull()?.toDomain()
             ?: throw NoSuchElementException("No se encontró el país con código $codigoPais")
-        paisesEnCache[codigo] = pais
+        paisDao.insertar(pais.toEntity())
         return pais
     }
 
@@ -95,8 +112,21 @@ class ViajeRepository(
             .sortedWith(compareBy(orden) { it.nombre })
     }
 
+    fun observarRecientes(): Flow<List<Destino>> =
+        paisDao.observarRecientes().map { paises ->
+            paises.map {
+                Destino(
+                    codigoPais = it.codigoIso2,
+                    nombre = nombreEnEspanol(it.codigoIso2).ifBlank { it.nombre },
+                    urlBandera = urlBandera(it.codigoIso2)
+                )
+            }
+        }
+
     suspend fun obtenerDetalleDestino(codigoPais: String): DetalleDestino {
         val pais = obtenerPais(codigoPais)
+        // Elegido como destino: sube al primer lugar de recientes.
+        paisDao.marcarBuscado(pais.codigoIso2.uppercase(), System.currentTimeMillis())
         return DetalleDestino(
             nombre = nombreEnEspanol(pais.codigoIso2).ifBlank { pais.nombre },
             urlBandera = urlBandera(pais.codigoIso2),
@@ -104,32 +134,50 @@ class ViajeRepository(
         )
     }
 
+    // Primero se intenta detectar; sin conexión se usa el último guardado (sin memorizarlo).
     suspend fun obtenerOrigen(): OrigenViaje {
         origenGuardado?.let { return it }
         return mutexOrigen.withLock {
-            origenGuardado ?: run {
-                val ubicacion = obtenerUbicacionUsuario()
-                val moneda = monedaPrincipal(ubicacion.codigoPais)
-                OrigenViaje(
-                    codigoPais = ubicacion.codigoPais.uppercase(),
-                    nombrePais = nombreEnEspanol(ubicacion.codigoPais).ifBlank { ubicacion.nombrePais.orEmpty() },
-                    ciudad = ubicacion.ciudad,
-                    moneda = moneda
-                ).also { origenGuardado = it }
+            origenGuardado ?: try {
+                detectarOrigen().also {
+                    origenDao.guardar(it.toEntity())
+                    origenGuardado = it
+                }
+            } catch (e: IOException) {
+                origenDao.obtener()?.toDomain() ?: throw e
+            } catch (e: HttpException) {
+                origenDao.obtener()?.toDomain() ?: throw e
             }
         }
     }
 
+    private suspend fun detectarOrigen(): OrigenViaje {
+        val ubicacion = obtenerUbicacionUsuario()
+        val moneda = monedaPrincipal(ubicacion.codigoPais)
+        return OrigenViaje(
+            codigoPais = ubicacion.codigoPais.uppercase(),
+            nombrePais = nombreEnEspanol(ubicacion.codigoPais).ifBlank { ubicacion.nombrePais.orEmpty() },
+            ciudad = ubicacion.ciudad,
+            moneda = moneda
+        )
+    }
+
+    // Room mientras no venza; si venció, la API; sin conexión, la copia vieja marcada.
     suspend fun obtenerTasas(monedaBase: String): TasaDeCambio {
         val codigo = monedaBase.uppercase()
-        val guardada = tasasEnCache[codigo]
+        val guardada = tasaCambioDao.obtener(codigo)?.toDomain()
         val proxima = guardada?.proximaActualizacion
         if (guardada != null && proxima != null && Instant.now().isBefore(proxima)) {
             return guardada
         }
-        val nueva = exchangeRateApi.getLatestRates(codigo).toDomain()
-        tasasEnCache[codigo] = nueva
-        return nueva
+        return try {
+            exchangeRateApi.getLatestRates(codigo).toDomain()
+                .also { tasaCambioDao.guardar(it.toEntity()) }
+        } catch (e: IOException) {
+            guardada?.copy(desactualizada = true) ?: throw e
+        } catch (e: HttpException) {
+            guardada?.copy(desactualizada = true) ?: throw e
+        }
     }
 
     suspend fun convertir(monto: Double, desde: String, hacia: String): Double {
@@ -142,7 +190,8 @@ class ViajeRepository(
     suspend fun convertirPresupuesto(monto: Double, codigoPaisDestino: String): ConversionPresupuesto {
         val origen = obtenerOrigen()
         val monedaDestino = monedaPrincipal(codigoPaisDestino)
-        val tasa = obtenerTasas(origen.moneda.codigo).tasas[monedaDestino.codigo.uppercase()]
+        val tasaDeCambio = obtenerTasas(origen.moneda.codigo)
+        val tasa = tasaDeCambio.tasas[monedaDestino.codigo.uppercase()]
             ?: throw IllegalArgumentException(
                 "Exchange Rate no tiene tasa de ${origen.moneda.codigo} a ${monedaDestino.codigo}"
             )
@@ -151,7 +200,9 @@ class ViajeRepository(
             monedaOrigen = origen.moneda,
             montoDestino = monto * tasa,
             monedaDestino = monedaDestino,
-            tasa = tasa
+            tasa = tasa,
+            fechaTasa = tasaDeCambio.ultimaActualizacion,
+            tasaDesactualizada = tasaDeCambio.desactualizada
         )
     }
 
@@ -160,9 +211,6 @@ class ViajeRepository(
 
     suspend fun obtenerUbicacionPorIp(ip: String): UbicacionUsuario =
         ipGeolocationApi.getLocationByIp(ip).toDomain()
-
-    suspend fun obtenerPersonajes(): List<Personaje> =
-        rickAndMortyApi.getCharacters().results.orEmpty().map { it.toDomain() }
 
     private suspend fun monedaPrincipal(codigoPais: String): Moneda =
         obtenerPais(codigoPais).monedas.firstOrNull()
@@ -187,7 +235,5 @@ class ViajeRepository(
 
     private companion object {
         val ESPANOL: Locale = Locale.forLanguageTag("es")
-        val tasasEnCache = ConcurrentHashMap<String, TasaDeCambio>()
-        val paisesEnCache = ConcurrentHashMap<String, Pais>()
     }
 }
