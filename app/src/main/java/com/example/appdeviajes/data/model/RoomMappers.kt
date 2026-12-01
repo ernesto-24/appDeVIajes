@@ -1,5 +1,6 @@
 package com.example.appdeviajes.data.model
 
+import com.example.appdeviajes.data.local.BorradorEntity
 import com.example.appdeviajes.data.local.CalendarioFeriadosEntity
 import com.example.appdeviajes.data.local.OrigenEntity
 import com.example.appdeviajes.data.local.PaisEntity
@@ -65,4 +66,37 @@ fun OrigenViaje.toEntity(): OrigenEntity = OrigenEntity(
     monedaCodigo = moneda.codigo,
     monedaNombre = moneda.nombre,
     monedaSimbolo = moneda.simbolo
+)
+
+fun BorradorEntity.toDomain(): BorradorViaje = BorradorViaje(
+    id = id,
+    codigoPaisDestino = codigoPaisDestino,
+    nombrePaisDestino = nombrePaisDestino,
+    presupuesto = presupuesto,
+    monedaOrigen = monedaOrigen,
+    monedaDestino = monedaDestino,
+    montoDestino = montoDestino,
+    // Un valor desconocido queda como null en vez de lanzar un error.
+    tipoFecha = TipoFechaViaje.entries.find { it.name == tipoFecha },
+    fechaInicio = fechaInicio,
+    fechaFin = fechaFin,
+    descripcionFecha = descripcionFecha,
+    creadoEn = creadoEn,
+    actualizadoEn = actualizadoEn
+)
+
+fun BorradorViaje.toEntity(): BorradorEntity = BorradorEntity(
+    id = id,
+    codigoPaisDestino = codigoPaisDestino.uppercase(),
+    nombrePaisDestino = nombrePaisDestino,
+    presupuesto = presupuesto,
+    monedaOrigen = monedaOrigen.uppercase(),
+    monedaDestino = monedaDestino.uppercase(),
+    montoDestino = montoDestino,
+    tipoFecha = tipoFecha?.name,
+    fechaInicio = fechaInicio,
+    fechaFin = fechaFin,
+    descripcionFecha = descripcionFecha,
+    creadoEn = creadoEn,
+    actualizadoEn = actualizadoEn
 )

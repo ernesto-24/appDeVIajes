@@ -1,10 +1,12 @@
 package com.example.appdeviajes.data.repository
 
 import com.example.appdeviajes.BuildConfig
+import com.example.appdeviajes.data.local.BorradorDao
 import com.example.appdeviajes.data.local.CalendarioFeriadosDao
 import com.example.appdeviajes.data.local.OrigenDao
 import com.example.appdeviajes.data.local.PaisDao
 import com.example.appdeviajes.data.local.TasaCambioDao
+import com.example.appdeviajes.data.model.BorradorViaje
 import com.example.appdeviajes.data.model.CalendarioFeriados
 import com.example.appdeviajes.data.model.ConversionPresupuesto
 import com.example.appdeviajes.data.model.Destino
@@ -50,6 +52,7 @@ class ViajeRepository(
     private val tasaCambioDao: TasaCambioDao,
     private val calendarioFeriadosDao: CalendarioFeriadosDao,
     private val origenDao: OrigenDao,
+    private val borradorDao: BorradorDao,
     private val restCountriesApiKey: String = BuildConfig.RESTCOUNTRIES_API_KEY
 ) {
 
@@ -205,6 +208,26 @@ class ViajeRepository(
             tasaDesactualizada = tasaDeCambio.desactualizada
         )
     }
+
+    fun observarBorradores(): Flow<List<BorradorViaje>> =
+        borradorDao.observarTodos().map { borradores -> borradores.map { it.toDomain() } }
+
+    fun observarBorrador(id: Long): Flow<BorradorViaje?> =
+        borradorDao.observarPorId(id).map { it?.toDomain() }
+
+    // Con id = 0 crea un borrador; si no, actualiza el existente y devuelve su mismo id.
+    // Para editar hay que usar copy() sobre el borrador leído, así se conserva su creadoEn.
+    suspend fun guardarBorrador(borrador: BorradorViaje): Long {
+        val ahora = System.currentTimeMillis()
+        if (borrador.id == 0L) {
+            return borradorDao.insertar(borrador.copy(creadoEn = ahora, actualizadoEn = ahora).toEntity())
+        }
+        val filas = borradorDao.actualizar(borrador.copy(actualizadoEn = ahora).toEntity())
+        if (filas == 0) throw NoSuchElementException("No se encontró el borrador con id ${borrador.id}")
+        return borrador.id
+    }
+
+    suspend fun eliminarBorrador(id: Long) = borradorDao.eliminarPorId(id)
 
     suspend fun obtenerUbicacionUsuario(): UbicacionUsuario =
         ipGeolocationApi.getCurrentLocation().toDomain()

@@ -14,7 +14,8 @@ import java.time.Instant
 import java.time.LocalDate
 
 // Room solo guarda tipos simples (texto, números). Estas funciones convierten
-// las listas y mapas a texto JSON, y las fechas a números, para guardarlos en una columna.
+// las listas y mapas a texto JSON, los Instant a números y los LocalDate a texto
+// ("2026-12-25"), para guardarlos en una columna.
 class Convertidores {
 
     @TypeConverter
@@ -22,6 +23,12 @@ class Convertidores {
 
     @TypeConverter
     fun aInstant(valor: Long?): Instant? = valor?.let(Instant::ofEpochMilli)
+
+    @TypeConverter
+    fun desdeFecha(valor: LocalDate?): String? = valor?.toString()
+
+    @TypeConverter
+    fun aFecha(valor: String?): LocalDate? = valor?.let(LocalDate::parse)
 
     @TypeConverter
     fun desdeTextos(valor: List<String>): String = gson.toJson(valor)

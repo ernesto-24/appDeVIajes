@@ -11,7 +11,8 @@ class ViajaloVosApp : Application() {
             paisDao = baseDeDatos.paisDao(),
             tasaCambioDao = baseDeDatos.tasaCambioDao(),
             calendarioFeriadosDao = baseDeDatos.calendarioFeriadosDao(),
-            origenDao = baseDeDatos.origenDao()
+            origenDao = baseDeDatos.origenDao(),
+            borradorDao = baseDeDatos.borradorDao()
         )
     }
 }
